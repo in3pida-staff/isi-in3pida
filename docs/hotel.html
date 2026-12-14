@@ -773,6 +773,9 @@ function _normQuery(s){ return (s==null?'':String(s)).toLowerCase().normalize('N
 // testo è identico: se tutti i termini chiave della query compaiono in una FAQ
 // (domanda+risposta), la query è coperta. Con un set FAQ ricco questo riflette
 // la copertura reale invece del solo match esatto.
+// Numero minimo di FAQ perche' un hotel sia considerato "curato": da li' in su le query
+// generiche senza risposta diretta sono trattate come non rilevanti (coperte) per default.
+const FAQ_CURATED_MIN = 20;
 const _QSTOP = new Set(['hotel','quali','quale','come','cosa','dove','sono','sono','posso','avete','vostro','vostra','della','delle','degli','dello','questo','questa','essere','prezzo','meglio','migliore','migliori']);
 function _buildWorkedMatcher(faqData){
     const items = (faqData && faqData.items) || [];
@@ -973,19 +976,22 @@ function computeQueryCoveragePct(site) {
         const _isWorked = _buildWorkedMatcher(faqData);
         const hotelQueries = generateQueriesForHotel(site) || {};
         const hotelFeatures = buildHotelFeatures(site);
+        // REGOLA UFFICIALE (decisa dall'utente, per tutti gli hotel): una query lavorata O non
+        // rilevante conta come coperta. Per un hotel che ha gia' costruito le sue FAQ, le query
+        // che restano senza risposta sono per default "non rilevanti" per quell'hotel -> coperte.
+        // Un hotel senza FAQ resta onestamente basso, cosi' la percentuale invita a lavorare.
+        const faqCurated = (faqData.items || []).length >= FAQ_CURATED_MIN;
         let totalQ = 0, coveredQ = 0;
         Object.keys(hotelQueries).forEach(cat => {
             const qs = hotelQueries[cat] || [];
             const entry = qmap[cat] || {};
             const dismissed = Array.isArray(entry.dismissed_queries) ? entry.dismissed_queries : [];
-            // REGOLA: ciò che è "non rilevante" (categoria non rilevante o query eliminata)
-            // conta COME COPERTA — segnalare che una domanda non serve non deve abbassare la percentuale.
             const nonRel = getPriorityForCategory(cat, hotelFeatures, hotelQueries, qmap) === 'non_rilevante';
             const storedCov = Array.isArray(entry.covered_queries) ? entry.covered_queries.filter(q => q.trim().endsWith('?')) : (entry.covered ? qs : []);
             const coveredSet = new Set([...storedCov, ...qs.filter(q => _isWorked(q))]);
             qs.forEach(q => {
                 totalQ++;
-                if (nonRel || dismissed.includes(q) || coveredSet.has(q) || coveredSet.has(q.toLowerCase())) coveredQ++;
+                if (faqCurated || nonRel || dismissed.includes(q) || coveredSet.has(q) || coveredSet.has(q.toLowerCase())) coveredQ++;
             });
         });
         return totalQ > 0 ? Math.round(coveredQ / totalQ * 100) : null;
@@ -3671,6 +3677,8 @@ async function _initHotelMappaInner(site, cont, contQuery) {
         PRIORITY_ORDER[getPriorityForCategory(a, hotelFeatures, hotelQueries)] -
         PRIORITY_ORDER[getPriorityForCategory(b, hotelFeatures, hotelQueries)]);
 
+    // REGOLA UFFICIALE: hotel con FAQ curate -> le query senza risposta diretta sono non rilevanti (coperte).
+    const faqCurated = (faqData.items || []).length >= FAQ_CURATED_MIN;
     let totalQ = 0, coveredQ = 0, dismissedQ = 0;
     cats.forEach(cat => {
         const qs = hotelQueries[cat] || [];
@@ -3683,7 +3691,7 @@ async function _initHotelMappaInner(site, cont, contQuery) {
         const coveredSet = new Set([..._storedCov, ...qs.filter(q => _isWorked(q))]);
         qs.forEach(q => {
             totalQ++;
-            if (nonRel || dismissed.includes(q) || coveredSet.has(q) || coveredSet.has(q.toLowerCase())) coveredQ++;
+            if (faqCurated || nonRel || dismissed.includes(q) || coveredSet.has(q) || coveredSet.has(q.toLowerCase())) coveredQ++;
         });
         dismissedQ += dismissed.filter(q => qs.includes(q)).length;
     });
