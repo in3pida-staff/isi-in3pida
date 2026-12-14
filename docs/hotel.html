@@ -769,6 +769,25 @@ async function init() {
 // con maiuscole/accenti/punteggiatura diversi dalla query generata.
 function _normQuery(s){ return (s==null?'':String(s)).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,' ').trim(); }
 
+// Una query è "lavorata" (coperta) se una FAQ la risponde davvero, non solo se il
+// testo è identico: se tutti i termini chiave della query compaiono in una FAQ
+// (domanda+risposta), la query è coperta. Con un set FAQ ricco questo riflette
+// la copertura reale invece del solo match esatto.
+const _QSTOP = new Set(['hotel','quali','quale','come','cosa','dove','sono','sono','posso','avete','vostro','vostra','della','delle','degli','dello','questo','questa','essere','prezzo','meglio','migliore','migliori']);
+function _buildWorkedMatcher(faqData){
+    const items = (faqData && faqData.items) || [];
+    const normQuestions = new Set(items.map(f => _normQuery(f && f.question)));
+    const blobs = items.map(f => _normQuery(((f && f.question) || '') + ' ' + ((f && f.answer) || '')));
+    return function(q){
+        const nq = _normQuery(q);
+        if (!nq) return false;
+        if (normQuestions.has(nq)) return true;
+        const toks = nq.split(' ').filter(t => t.length >= 4 && !_QSTOP.has(t));
+        if (toks.length < 2) return false;
+        return blobs.some(b => toks.every(t => b.indexOf(t) !== -1));
+    };
+}
+
 // Schema "effettivo": punteggi e consigli devono vedere i dati identità anche
 // quando stanno solo nel profilo hotel (siti senza plugin, dove schema_data resta
 // vuoto). Parte da schema_data e colma i buchi col profilo. Rispecchia la funzione
@@ -951,7 +970,7 @@ function computeQueryCoveragePct(site) {
     try {
         const faqData = site.faq_data || {};
         const qmap = faqData.query_map || faqData.mappa_query || {};
-        const faqQuestions = new Set((faqData.items || []).map(f => _normQuery(f.question)));
+        const _isWorked = _buildWorkedMatcher(faqData);
         const hotelQueries = generateQueriesForHotel(site) || {};
         const hotelFeatures = buildHotelFeatures(site);
         let totalQ = 0, coveredQ = 0;
@@ -963,7 +982,7 @@ function computeQueryCoveragePct(site) {
             // conta COME COPERTA — segnalare che una domanda non serve non deve abbassare la percentuale.
             const nonRel = getPriorityForCategory(cat, hotelFeatures, hotelQueries, qmap) === 'non_rilevante';
             const storedCov = Array.isArray(entry.covered_queries) ? entry.covered_queries.filter(q => q.trim().endsWith('?')) : (entry.covered ? qs : []);
-            const coveredSet = new Set([...storedCov, ...qs.filter(q => faqQuestions.has(_normQuery(q)))]);
+            const coveredSet = new Set([...storedCov, ...qs.filter(q => _isWorked(q))]);
             qs.forEach(q => {
                 totalQ++;
                 if (nonRel || dismissed.includes(q) || coveredSet.has(q) || coveredSet.has(q.toLowerCase())) coveredQ++;
@@ -3630,7 +3649,7 @@ async function _initHotelMappaInner(site, cont, contQuery) {
     _mappaCurrentSite = site;
     const faqData = site?.faq_data || {};
     const qmap = faqData.query_map || faqData.mappa_query || {};
-    const faqQuestions = new Set((faqData.items || []).map(f => _normQuery(f.question)));
+    const _isWorked = _buildWorkedMatcher(faqData);
     const hotelFeatures = buildHotelFeatures(site);
     const hotelQueries  = generateQueriesForHotel(site);
     const allQueriesFlat = Object.values(hotelQueries).flat();
@@ -3661,7 +3680,7 @@ async function _initHotelMappaInner(site, cont, contQuery) {
         // è coperta se ha una FAQ, se è stata coperta manualmente, se è eliminata o se la categoria è non rilevante.
         const nonRel = getPriorityForCategory(cat, hotelFeatures, hotelQueries, qmap) === 'non_rilevante';
         const _storedCov = Array.isArray(entry.covered_queries) ? entry.covered_queries.filter(q => q.trim().endsWith('?')) : (entry.covered ? qs : []);
-        const coveredSet = new Set([..._storedCov, ...qs.filter(q => faqQuestions.has(_normQuery(q)))]);
+        const coveredSet = new Set([..._storedCov, ...qs.filter(q => _isWorked(q))]);
         qs.forEach(q => {
             totalQ++;
             if (nonRel || dismissed.includes(q) || coveredSet.has(q) || coveredSet.has(q.toLowerCase())) coveredQ++;
@@ -3715,7 +3734,7 @@ async function _initHotelMappaInner(site, cont, contQuery) {
         const dismissedSet = new Set(dismissedArr);
         const activeQs = qs.filter(q => !dismissedSet.has(q));
         const _storedCov = Array.isArray(entry.covered_queries) ? entry.covered_queries.filter(q => q.trim().endsWith('?')) : (entry.covered ? qs : []);
-        const coveredSet = new Set([..._storedCov, ...qs.filter(q => faqQuestions.has(_normQuery(q)))]);
+        const coveredSet = new Set([..._storedCov, ...qs.filter(q => _isWorked(q))]);
         const covQ = activeQs.filter(q => coveredSet.has(q) || coveredSet.has(q.toLowerCase())).length;
         const dotColor = prio==='alta'?'#0D5F75':prio==='media'?'#666b84':'#9ca3af';
         const catIntents = intentQueriesMap[cat] || [];
