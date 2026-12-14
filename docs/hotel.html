@@ -659,6 +659,15 @@ async function init() {
     });
 
     // ── Sync button
+    // "Sincronizza" serve solo alle installazioni col plugin WordPress di in3pida.
+    // Se il sito non usa il plugin (modalità script / plugin assente) il pulsante non si deve vedere.
+    (function(){
+        const noPlugin = _isScriptSite() || (_site?.plugin_version||'').startsWith('js-') || !_pluginBase || !_site?.plugin_version;
+        if (noPlugin) ['btn-sync-header','btn-sync-alt'].forEach(id => {
+            const b = document.getElementById(id);
+            if (b) b.style.display = 'none';
+        });
+    })();
     document.getElementById('btn-sync-header')?.addEventListener('click', () => {
         document.getElementById('btn-hotel-sync')?.click();
     });
@@ -2457,7 +2466,7 @@ function renderHotelSchemaView(s) {
     };
     const vs='<div style="background:#e4e4ec;margin:6px 0"></div>';
     const sep='<div style="grid-column:1/-1;height:1px;background:#e4e4ec"></div>';
-    if(!s.name&&!s.telephone&&!s.email&&!s.description){el.innerHTML='<div style="color:var(--grey);font-size:13px;padding:14px 16px">Nessun dato Schema.org. Clicca Modifica o sincronizza dal plugin.</div>';return;}
+    if(!s.name&&!s.telephone&&!s.email&&!s.description){var _noPlugin=_isScriptSite()||(_site?.plugin_version||'').startsWith('js-')||!_pluginBase||!_site?.plugin_version;el.innerHTML='<div style="color:var(--grey);font-size:13px;padding:14px 16px">Nessun dato Schema.org. Clicca Modifica per inserirli'+(_noPlugin?'.':' o sincronizza dal plugin.')+'</div>';return;}
     const addr=[s.street,s.city,s.postal_code,s.region,s.country].filter(Boolean).join(', ');
     el.innerHTML=`<div style="display:grid;grid-template-columns:1fr 1px 1fr 1px 1fr 1px 1fr;gap:0;padding:10px 14px">
         ${cell('Nome',s.name,true,false)}${vs}
