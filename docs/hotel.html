@@ -945,17 +945,18 @@ function computeQueryCoveragePct(site) {
         const hotelFeatures = buildHotelFeatures(site);
         let totalQ = 0, coveredQ = 0;
         Object.keys(hotelQueries).forEach(cat => {
-            // Le categorie segnate "non rilevante" sono escluse dal conteggio,
-            // come nella vista Mappa Query: non devono abbassare la copertura.
-            if (getPriorityForCategory(cat, hotelFeatures, hotelQueries, qmap) === 'non_rilevante') return;
             const qs = hotelQueries[cat] || [];
             const entry = qmap[cat] || {};
             const dismissed = Array.isArray(entry.dismissed_queries) ? entry.dismissed_queries : [];
-            const activeQs = qs.filter(q => !dismissed.includes(q));
+            // REGOLA: ciò che è "non rilevante" (categoria non rilevante o query eliminata)
+            // conta COME COPERTA — segnalare che una domanda non serve non deve abbassare la percentuale.
+            const nonRel = getPriorityForCategory(cat, hotelFeatures, hotelQueries, qmap) === 'non_rilevante';
             const storedCov = Array.isArray(entry.covered_queries) ? entry.covered_queries.filter(q => q.trim().endsWith('?')) : (entry.covered ? qs : []);
             const coveredSet = new Set([...storedCov, ...qs.filter(q => faqQuestions.has(_normQuery(q)))]);
-            totalQ += activeQs.length;
-            coveredQ += activeQs.filter(q => coveredSet.has(q) || coveredSet.has(q.toLowerCase())).length;
+            qs.forEach(q => {
+                totalQ++;
+                if (nonRel || dismissed.includes(q) || coveredSet.has(q) || coveredSet.has(q.toLowerCase())) coveredQ++;
+            });
         });
         return totalQ > 0 ? Math.round(coveredQ / totalQ * 100) : null;
     } catch (_) { return null; }
@@ -3642,16 +3643,18 @@ async function _initHotelMappaInner(site, cont, contQuery) {
 
     let totalQ = 0, coveredQ = 0, dismissedQ = 0;
     cats.forEach(cat => {
-        // Esclude dal totale le categorie "non rilevante" (coerente con la card e con i tab Rilevanti/Non rilevanti).
-        if (getPriorityForCategory(cat, hotelFeatures, hotelQueries, qmap) === 'non_rilevante') return;
         const qs = hotelQueries[cat] || [];
         const entry = qmap[cat] || {};
         const dismissed = Array.isArray(entry.dismissed_queries) ? entry.dismissed_queries : [];
-        const activeQs = qs.filter(q => !dismissed.includes(q));
+        // REGOLA: una query "lavorata" conta come coperta, a prescindere da rilevante/non rilevante:
+        // è coperta se ha una FAQ, se è stata coperta manualmente, se è eliminata o se la categoria è non rilevante.
+        const nonRel = getPriorityForCategory(cat, hotelFeatures, hotelQueries, qmap) === 'non_rilevante';
         const _storedCov = Array.isArray(entry.covered_queries) ? entry.covered_queries.filter(q => q.trim().endsWith('?')) : (entry.covered ? qs : []);
         const coveredSet = new Set([..._storedCov, ...qs.filter(q => faqQuestions.has(_normQuery(q)))]);
-        totalQ += activeQs.length;
-        coveredQ += activeQs.filter(q => coveredSet.has(q) || coveredSet.has(q.toLowerCase())).length;
+        qs.forEach(q => {
+            totalQ++;
+            if (nonRel || dismissed.includes(q) || coveredSet.has(q) || coveredSet.has(q.toLowerCase())) coveredQ++;
+        });
         dismissedQ += dismissed.filter(q => qs.includes(q)).length;
     });
     const pct = totalQ > 0 ? Math.round(coveredQ / totalQ * 100) : 0;
