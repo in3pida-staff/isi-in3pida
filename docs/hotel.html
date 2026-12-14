@@ -1564,6 +1564,7 @@ function renderContent(site, pseData, now) {
                 </div>
                 <button id="btn-toggle-hschema" style="display:inline-flex;align-items:center;gap:6px;background:white;color:#0D5F75;border:1px solid #e4e4ec;border-radius:24px;padding:6px 16px;font-family:'Source Code Pro',monospace;font-size:12px;font-weight:600;cursor:pointer"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>Modifica</button>
             </div>
+            <div id="hschema-seen"></div>
             <div id="hschema-view"></div>
         </div>
         <div id="hschema-edit" style="display:none">
@@ -2492,13 +2493,76 @@ async function initHotelSchema(site) {
     } catch(_) {
         schema = site.schema_data || {};
         const src=document.getElementById('hschema-source');
-        if(src) src.textContent='Dati Supabase (plugin non raggiungibile)';
+        if(src) src.textContent='Dati inseriti in Eletta';
     }
     renderHotelSchemaView(schema);
+    renderSchemaSeen(site, schema);
     buildHotelSchemaForm(schema);
     document.getElementById('btn-toggle-hschema')?.addEventListener('click', () => toggleHotelSchemaEdit());
     document.getElementById('btn-cancel-hschema')?.addEventListener('click', () => toggleHotelSchemaEdit(false));
     document.getElementById('btn-save-hschema')?.addEventListener('click', () => saveHotelSchema());
+}
+
+// Quale schema legge Google sul sito (lo riferisce lo script eletta.js) e, se è quello del sito, il confronto con Eletta.
+function renderSchemaSeen(site, s) {
+    const box=document.getElementById('hschema-seen'); if(!box) return;
+    const view=document.getElementById('hschema-view');
+    const seen=site?.schema_seen;
+    if(!seen||!seen.mode){ box.innerHTML=''; if(view) view.style.display=''; return; }
+    const when=seen.seen_at?new Date(seen.seen_at).toLocaleString('it-IT',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}):'';
+    const banner=(title,sub)=>`<div style="background:#0D5F75;color:#fff;border-radius:12px;padding:14px 18px;margin:6px 14px 14px;display:flex;align-items:center;gap:14px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg><div><div style="font-size:15px;font-weight:600">${title}</div><div style="font-size:12px;opacity:.9;margin-top:2px">${sub}${when?' · controllato il '+esc(when):''}</div></div></div>`;
+    if(seen.mode==='eletta'){ box.innerHTML=banner('Google legge lo schema di Eletta','Il sito non ha uno schema.org suo: Eletta inserisce quello con i dati qui sotto.'); if(view) view.style.display=''; return; }
+    if(seen.mode==='none'){ box.innerHTML=banner('Sul sito non c’è nessuno schema.org','Eletta lo inserirà appena il profilo avrà nome, descrizione, indirizzo, città e telefono.'); if(view) view.style.display=''; return; }
+    // Il sito ha il suo schema: tabella di confronto al posto della griglia.
+    const w=seen.site||{}, added=seen.added||[];
+    const sub = seen.mode==='site_plus' ? 'Il sito ha già il suo schema.org, quindi Eletta non lo sostituisce: ha aggiunto solo i dati che mancavano.' : 'Il sito ha già il suo schema.org, quindi Eletta non lo sostituisce.';
+    const T={bad:['#FFEFDB','#8A4500','Diverso: va corretto sul sito'],badfmt:['#FFEFDB','#8A4500','Scritto male: va corretto sul sito'],add:['#E4EEF8','#0D5F75','Mancava sul sito: aggiunto da Eletta'],miss:['#F1F1F4','#3d4a56','Manca sul sito'],ok:['#E3F3EA','#1B6B44','Uguale'],pres:['#E3F3EA','#1B6B44','Presente'],only:['#F1F1F4','#3d4a56','Solo sul sito'],none:['#F1F1F4','#3d4a56','Manca ovunque']};
+    const v=x=>x===null||x===undefined?'':String(x).trim();
+    const low=x=>v(x).toLowerCase();
+    const alnum=x=>low(x).replace(/[^a-z0-9]/g,'');
+    const digits=x=>v(x).replace(/\D/g,'').replace(/^0039|^39(?=\d{9,})/,'');
+    const host=x=>{try{return new URL(/^https?:/i.test(v(x))?v(x):'https://'+v(x)).hostname.replace(/^www\./,'').toLowerCase();}catch(_){return low(x);}};
+    const ctry=x=>{const c=low(x);return ['it','ita','italy','italia'].includes(c)?'it':c;};
+    const hhmm=x=>{const m=v(x).match(/(\d{1,2}):(\d{2})/);return m?(m[1].padStart(2,'0')+':'+m[2]):low(x);};
+    const num=x=>parseFloat(v(x).replace(',','.'));
+    const rows=[
+        ['Stelle', s.official_rating, w.rating, (a,b)=>num(a)===num(b)],
+        ['Coordinate', (v(s.latitude)&&v(s.longitude))?v(s.latitude)+' / '+v(s.longitude):'', (w.latitude||w.longitude)?v(w.latitude)+' / '+v(w.longitude):'', null, 'coord'],
+        ['Descrizione', s.description, w.description, null, 'pres', 'description'],
+        ['Email', s.email, w.email, (a,b)=>low(a)===low(b), null, 'email'],
+        ['Sito web', s.url, w.url, (a,b)=>host(a)===host(b), null, 'url'],
+        ['Check-in', s.checkin_time, w.checkin_time, (a,b)=>hhmm(a)===hhmm(b), null, 'checkinTime'],
+        ['Check-out', s.checkout_time, w.checkout_time, (a,b)=>hhmm(a)===hhmm(b), null, 'checkoutTime'],
+        ['Animali', s.pets_allowed, w.pets_allowed, (a,b)=>low(a)===low(b), null, 'petsAllowed'],
+        ['Nome', s.name, w.name, null, 'pres'],
+        ['Tipo', s.type, w.type, (a,b)=>low(a)===low(b)],
+        ['Indirizzo', [s.street,s.city].filter(v).join(', '), [w.street,w.city].filter(v).join(', '), (a,b)=>alnum(s.street)===alnum(w.street)],
+        ['CAP', s.postal_code, w.postal_code, (a,b)=>alnum(a)===alnum(b)],
+        ['Paese', s.country, w.country, (a,b)=>ctry(a)===ctry(b)],
+        ['Telefono', s.telephone, w.telephone, (a,b)=>digits(a)===digits(b)],
+        ['Fascia di prezzo', '', w.price_range],
+        ['Foto', '', w.image],
+        ['Prenotazione', '', w.booking],
+    ].map(([label,e,site_,eq,kind,addKey])=>{
+        e=v(e); site_=v(site_); let st;
+        if(!e&&!site_) st='none';
+        else if(!site_) st=(addKey&&added.includes(addKey))?'add':'miss';
+        else if(!e) st='only';
+        else if(kind==='coord') st=(/,/.test(v(w.latitude)+v(w.longitude))||Math.abs(num(w.latitude)-num(s.latitude))>0.001||Math.abs(num(w.longitude)-num(s.longitude))>0.001)?(/,/.test(v(w.latitude)+v(w.longitude))?'badfmt':'bad'):'ok';
+        else if(kind==='pres') st='pres';
+        else st=eq&&eq(e,site_)?'ok':'bad';
+        return {label,e,site_,st};
+    });
+    const order={bad:0,badfmt:0,add:1,miss:2,ok:3,pres:3,only:4,none:5};
+    rows.sort((a,b)=>order[a.st]-order[b.st]);
+    const cut=x=>x.length>90?x.slice(0,90)+'…':x;
+    const th='padding:10px 12px;border-bottom:1px solid #e4e4ec;font-size:12px;color:#0D5F75;background:#F5F6FA;text-align:left;font-weight:600';
+    const td='padding:10px 12px;border-bottom:1px solid #e4e4ec;vertical-align:middle';
+    box.innerHTML=banner('Google legge lo schema del tuo sito',sub)+`<div style="padding:0 14px 10px;overflow-x:auto"><table style="width:100%;border-collapse:separate;border-spacing:0;font-size:13px;line-height:1.45;color:#26323d">
+        <thead><tr><th scope="col" style="${th};width:16%">Dato</th><th scope="col" style="${th};width:27%">Nel profilo Eletta</th><th scope="col" style="${th};width:27%">Sul sito (quello che legge Google)</th><th scope="col" style="${th};width:30%">Cosa succede</th></tr></thead>
+        <tbody>${rows.map(r=>`<tr><th scope="row" style="${td};text-align:left;font-weight:600">${esc(r.label)}</th><td style="${td}">${r.e?esc(cut(r.e)):'—'}</td><td style="${td}">${r.site_?esc(cut(r.site_)):'—'}</td><td style="${td}"><span style="display:inline-block;border-radius:10px;padding:3px 10px;font-size:12px;font-weight:600;background:${T[r.st][0]};color:${T[r.st][1]}">${T[r.st][2]}</span></td></tr>`).join('')}</tbody>
+    </table></div>`;
+    if(view) view.style.display='none';
 }
 
 function renderHotelSchemaView(s) {
@@ -3169,13 +3233,20 @@ async function saveHotelProfile(siteId) {
         _updated_at: new Date().toISOString(), _source: 'hotel_admin',
     };
     try {
-        const { data: freshSite } = await _SBq.from('isi_sites').select('hotel_profile').eq('site_id', siteId).single();
+        const { data: freshSite } = await _SBq.from('isi_sites').select('hotel_profile,schema_data').eq('site_id', siteId).single();
         const freshHp = freshSite?.hotel_profile || {};
         // SICUREZZA DATI: non sovrascrivere mai un campo già salvato con un valore mancante.
         // Togliamo le chiavi undefined (casella/sezione non presente sullo schermo al salvataggio).
         Object.keys(profile).forEach(k => { if (profile[k] === undefined) delete profile[k]; });
         const merged = { ...freshHp, ...profile };
-        const { error } = await _SBq.from('isi_sites').update({ hotel_profile: merged }).eq('site_id', siteId);
+        // Copia profilo → schema_data (il "cassetto" che legge lo script eletta.js sul sito dell'hotel), come in index.html.
+        // Solo campi non vuoti; updated_at = data dell'ultimo aggiornamento (eletta.js non usa dati più vecchi di 12 mesi).
+        const _sdMap = { name: profile.nome_hotel, type: profile.tipo_struttura, description: profile.descrizione, telephone: profile.telefono, email: profile.email, street: profile.via, city: profile.citta, region: profile.regione, postal_code: profile.cap, country: profile.paese, official_rating: profile.stelle, latitude: profile.latitudine, longitude: profile.longitudine, checkin_time: profile.checkin_dalle, checkout_time: profile.checkout_dalle, url: profile.sito_web };
+        const newSd = { ...(freshSite?.schema_data || {}) };
+        Object.keys(_sdMap).forEach(k => { const v = _sdMap[k]; if (v !== undefined && v !== null && String(v).trim() !== '') newSd[k] = v; });
+        newSd.updated_at = new Date().toISOString();
+        const { error } = await _SBq.from('isi_sites').update({ hotel_profile: merged, schema_data: newSd }).eq('site_id', siteId);
+        if (!error && _site) _site.schema_data = newSd;
         btn.disabled = false; btn.textContent = 'Salva e invia al plugin';
         if (error) {
             if (msg) { msg.style.display='block'; msg.style.color='#FF8500'; msg.textContent='Errore: '+error.message; }
@@ -3186,6 +3257,7 @@ async function saveHotelProfile(siteId) {
             // Anche schema standard
             const schema = {name:profile.nome_hotel,type:profile.tipo_struttura,official_rating:profile.stelle,description:profile.descrizione,price_range:profile.prezzo_medio,street:profile.via,postal_code:profile.cap,city:profile.citta,region:profile.regione,country:profile.paese,latitude:profile.latitudine,longitude:profile.longitudine,telephone:profile.telefono,email:profile.email,url:profile.sito_web,checkin_time:profile.checkin_dalle,checkout_time:profile.checkout_dalle,pets_allowed:g('pets_allowed')||''};
             renderHotelSchemaView(schema);
+            renderSchemaSeen(_site, _site?.schema_data || schema);
             // Push al plugin
             fetch(_pluginBase+'/wp-json/in3pida/v1/force-heartbeat?auth=' + encodeURIComponent(_pluginSecret),{method:'POST',headers:{'Content-Type':'application/json'}}).catch(()=>{});
             setTimeout(()=>{toggleHotelSchemaEdit(false);if(msg)msg.style.display='none';},2000);

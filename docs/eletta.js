@@ -188,17 +188,17 @@
   //  4) la verifica si rifà a ogni caricamento: se il sito aggiunge un campo, Eletta smette da sola di metterlo;
   //     il blocco è marcato data-eletta + data-eletta-fields, così chiunque vede cosa ha aggiunto Eletta;
   //  5) solo dati validi (email, url, orari) e aggiornati da meno di 12 mesi;
-  //  6) solo sui siti dove è stato acceso a mano (schema_data.schema_merge === true).
-  function mergeIntoSiteSchema(site, sd) {
-    if (sd.schema_merge !== true) return;
+  //  6) attivo per tutti; si spegne per un singolo sito con schema_data.schema_merge === false.
+  // Restituisce l'elenco dei campi aggiunti (vuoto se non ha aggiunto nulla).
+  function mergeIntoSiteSchema(site, sd, hotels) {
+    if (sd.schema_merge === false) return [];
     var updated = Date.parse(sd.updated_at || '');
-    if (!updated || Date.now() - updated > 365 * 864e5) return;
-    var hotels = collectSiteHotelNodes();
-    if (hotels.length !== 1) return;
+    if (!updated || Date.now() - updated > 365 * 864e5) return [];
+    if (hotels.length !== 1) return [];
     var node = hotels[0];
     var id = node['@id'];
-    if (typeof id !== 'string' || !id.trim()) return;
-    try { if (normHost(new URL(id, location.href).hostname) !== normHost(location.hostname)) return; } catch (_) { return; }
+    if (typeof id !== 'string' || !id.trim()) return [];
+    try { if (normHost(new URL(id, location.href).hostname) !== normHost(location.hostname)) return []; } catch (_) { return []; }
 
     function missing(key) {
       if (!Object.prototype.hasOwnProperty.call(node, key)) return true;
@@ -219,7 +219,7 @@
     if (typeof sd.pets_allowed === 'boolean' && missing('petsAllowed')) add.petsAllowed = sd.pets_allowed;
 
     var fields = Object.keys(add);
-    if (!fields.length) return;
+    if (!fields.length) return [];
     var block = { '@context': 'https://schema.org', '@id': id, '@type': node['@type'] };
     fields.forEach(function (k) { block[k] = add[k]; });
     var el = document.createElement('script');
@@ -228,11 +228,50 @@
     el.setAttribute('data-eletta-fields', fields.join(','));
     el.textContent = JSON.stringify(block);
     document.head.appendChild(el);
+    return fields;
+  }
+
+  // Riassunto (solo testo, corto) dello schema Hotel che il SITO ha già: Eletta lo mostra nella pagina Schema.org.
+  function siteSchemaSummary(node) {
+    function txt(v) {
+      if (v && typeof v === 'object' && !Array.isArray(v)) v = v['@value'] || v.name || v.url || '';
+      if (Array.isArray(v)) v = v[0];
+      if (v === null || v === undefined || typeof v === 'object') return '';
+      return String(v).trim().slice(0, 300);
+    }
+    var a = node.address && typeof node.address === 'object' ? (Array.isArray(node.address) ? node.address[0] || {} : node.address) : {};
+    var g = node.geo && typeof node.geo === 'object' ? node.geo : {};
+    var r = node.starRating && typeof node.starRating === 'object' ? node.starRating.ratingValue : node.starRating;
+    var act = node.potentialAction && typeof node.potentialAction === 'object' ? (Array.isArray(node.potentialAction) ? node.potentialAction[0] || {} : node.potentialAction) : {};
+    var out = {
+      type: txt(Array.isArray(node['@type']) ? node['@type'][0] : node['@type']),
+      name: txt(node.name), description: txt(node.description), telephone: txt(node.telephone), email: txt(node.email), url: txt(node.url),
+      street: txt(a.streetAddress), city: txt(a.addressLocality), region: txt(a.addressRegion), postal_code: txt(a.postalCode), country: txt(a.addressCountry),
+      latitude: txt(g.latitude), longitude: txt(g.longitude), rating: txt(r), price_range: txt(node.priceRange), image: txt(node.image),
+      booking: txt(act.target || act.url), checkin_time: txt(node.checkinTime), checkout_time: txt(node.checkoutTime), pets_allowed: txt(node.petsAllowed)
+    };
+    Object.keys(out).forEach(function (k) { if (!out[k]) delete out[k]; });
+    return out;
+  }
+
+  // Dice a Eletta quale schema legge Google su questo sito (una volta per visita, non a ogni pagina).
+  function sendSchemaReport(report) {
+    try {
+      var key = 'eletta_schema_seen_' + getSiteId();
+      var sig = JSON.stringify(report);
+      if (sessionStorage.getItem(key) === sig) return;
+      sessionStorage.setItem(key, sig);
+    } catch (_) {}
+    fetch(`${SUPABASE_URL}/rest/v1/rpc/eletta_heartbeat`, {
+      method: 'POST',
+      headers: { apikey: SUPABASE_ANON, Authorization: `Bearer ${SUPABASE_ANON}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_site_id: getSiteId(), p_schema_seen: report }),
+    }).catch(function () {});
   }
 
   // Aspetta che la pagina sia caricata del tutto: così vede anche lo schema che il sito aggiunge via JavaScript.
   function injectSchema(site) {
-    function run() { try { injectSchemaNow(site); } catch (_) {} }
+    function run() { try { var rep = injectSchemaNow(site); if (rep) sendSchemaReport(rep); } catch (_) {} }
     if (document.readyState === 'complete') run();
     else window.addEventListener('load', run, { once: true });
   }
@@ -241,11 +280,15 @@
     const sd = site.schema_data || {};
     // Se il sito ha GIÀ una carta d'identità Hotel, non ne aggiungiamo una seconda (niente doppioni):
     // al massimo la completiamo con i campi mancanti, alle condizioni di mergeIntoSiteSchema.
-    if (pageHasSchemaType(HOTEL_SCHEMA_TYPES)) { mergeIntoSiteSchema(site, sd); return; }
+    if (pageHasSchemaType(HOTEL_SCHEMA_TYPES)) {
+      var hotels = collectSiteHotelNodes();
+      var added = mergeIntoSiteSchema(site, sd, hotels);
+      return { mode: added.length ? 'site_plus' : 'site', site: hotels.length ? siteSchemaSummary(hotels[0]) : {}, added: added, page: location.pathname.slice(0, 200) };
+    }
     // Inietta lo Schema.org SOLO se la configurazione è completa (nome + descrizione + indirizzo + città + telefono).
     // Evita snippet incompleti che generano avvisi in Google Search Console / lamentele delle agenzie SEO.
     var schemaComplete = !!(sd.name && sd.description && sd.street && sd.city && sd.telephone);
-    if (!schemaComplete) return;
+    if (!schemaComplete) return { mode: 'none', page: location.pathname.slice(0, 200) };
     const name = sd.name || site.site_name || document.title;
     const url = sd.url || site.site_url || location.origin;
     const schema = {
@@ -275,6 +318,7 @@
     el.setAttribute('data-eletta', 'schema');
     el.textContent = JSON.stringify(schema);
     document.head.appendChild(el);
+    return { mode: 'eletta', page: location.pathname.slice(0, 200) };
   }
 
   function renderFaqWidget(site) {
