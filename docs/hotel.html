@@ -3065,14 +3065,24 @@ async function saveHotelProfile(siteId) {
     const msg = document.getElementById('hschema-msg');
     if (!btn) return;
     btn.disabled = true; btn.textContent = 'Salvataggio...';
-    const g = id => (document.getElementById('hsf-' + id)?.value || '').trim();
+    // Legge un campo del form. Se la casella NON è presente nel DOM in questo momento
+    // (es. si salva da una scheda che non mostra quel campo) restituisce undefined:
+    // così il campo NON viene toccato e il valore già salvato resta intatto.
+    // Nota: casella presente ma vuota -> '' (svuotamento voluto dall'utente).
+    const g = id => { const e = document.getElementById('hsf-' + id); return e ? (e.value || '').trim() : undefined; };
     const checkedVals = cls => [...document.querySelectorAll('.'+cls+':checked')].map(el=>el.value);
-    const serviziChecked = checkedVals('pf-servizi-chk');
-    const serviziAll = [...serviziChecked, ..._serviziCustomTmp.filter(Boolean)].join(', ');
-    const targetChecked = checkedVals('pf-target-chk');
-    const targetAll = [...targetChecked, ..._targetCustomTmp.filter(Boolean)].join(', ');
-    const knowsaboutChecked = checkedVals('pf-knowsabout-chk');
-    const knowsaboutAll = [...knowsaboutChecked, ..._knowsaboutCustomTmp.filter(Boolean)];
+    const sectionPresent = cls => document.querySelector('.' + cls) !== null;
+    // Le liste a checkbox si salvano solo se la loro sezione è sullo schermo,
+    // altrimenti undefined -> non sovrascrive quanto già salvato.
+    const serviziAll = sectionPresent('pf-servizi-chk')
+        ? [...checkedVals('pf-servizi-chk'), ..._serviziCustomTmp.filter(Boolean)].join(', ')
+        : undefined;
+    const targetAll = sectionPresent('pf-target-chk')
+        ? [...checkedVals('pf-target-chk'), ..._targetCustomTmp.filter(Boolean)].join(', ')
+        : undefined;
+    const knowsaboutAll = sectionPresent('pf-knowsabout-chk')
+        ? [...checkedVals('pf-knowsabout-chk'), ..._knowsaboutCustomTmp.filter(Boolean)]
+        : undefined;
     const profile = {
         nome_hotel: g('name'), tipo_struttura: g('type'), stelle: g('official_rating'),
         descrizione: g('description'), prezzo_medio: g('price_range'),
@@ -3108,12 +3118,16 @@ async function saveHotelProfile(siteId) {
     try {
         const { data: freshSite } = await _SBq.from('isi_sites').select('hotel_profile').eq('site_id', siteId).single();
         const freshHp = freshSite?.hotel_profile || {};
-        const { error } = await _SBq.from('isi_sites').update({ hotel_profile: { ...freshHp, ...profile } }).eq('site_id', siteId);
+        // SICUREZZA DATI: non sovrascrivere mai un campo già salvato con un valore mancante.
+        // Togliamo le chiavi undefined (casella/sezione non presente sullo schermo al salvataggio).
+        Object.keys(profile).forEach(k => { if (profile[k] === undefined) delete profile[k]; });
+        const merged = { ...freshHp, ...profile };
+        const { error } = await _SBq.from('isi_sites').update({ hotel_profile: merged }).eq('site_id', siteId);
         btn.disabled = false; btn.textContent = 'Salva e invia al plugin';
         if (error) {
             if (msg) { msg.style.display='block'; msg.style.color='#FF8500'; msg.textContent='Errore: '+error.message; }
         } else {
-            _currentHotelProfile = { ...freshHp, ...profile };
+            _currentHotelProfile = merged;
             if (_site) _site.hotel_profile = _currentHotelProfile;
             if (msg) { msg.style.display='block'; msg.style.color='#0D5F75'; msg.textContent='✓ Profilo hotel salvato.'; }
             // Anche schema standard
