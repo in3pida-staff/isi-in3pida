@@ -942,8 +942,12 @@ function computeQueryCoveragePct(site) {
         const qmap = faqData.query_map || faqData.mappa_query || {};
         const faqQuestions = new Set((faqData.items || []).map(f => _normQuery(f.question)));
         const hotelQueries = generateQueriesForHotel(site) || {};
+        const hotelFeatures = buildHotelFeatures(site);
         let totalQ = 0, coveredQ = 0;
         Object.keys(hotelQueries).forEach(cat => {
+            // Le categorie segnate "non rilevante" sono escluse dal conteggio,
+            // come nella vista Mappa Query: non devono abbassare la copertura.
+            if (getPriorityForCategory(cat, hotelFeatures, hotelQueries, qmap) === 'non_rilevante') return;
             const qs = hotelQueries[cat] || [];
             const entry = qmap[cat] || {};
             const dismissed = Array.isArray(entry.dismissed_queries) ? entry.dismissed_queries : [];
@@ -3566,6 +3570,8 @@ async function _initHotelMappaInner(site, cont, contQuery) {
 
     let totalQ = 0, coveredQ = 0, dismissedQ = 0;
     cats.forEach(cat => {
+        // Esclude dal totale le categorie "non rilevante" (coerente con la card e con i tab Rilevanti/Non rilevanti).
+        if (getPriorityForCategory(cat, hotelFeatures, hotelQueries, qmap) === 'non_rilevante') return;
         const qs = hotelQueries[cat] || [];
         const entry = qmap[cat] || {};
         const dismissed = Array.isArray(entry.dismissed_queries) ? entry.dismissed_queries : [];
