@@ -340,6 +340,10 @@ const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 const ISI_GSC_CLIENT_ID_DEFAULT = '235185392962-n813ppgd5rsn81gfk6lcft7qg74nn2qb.apps.googleusercontent.com';
 const _SB  = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const _SBq = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth:{ persistSession:false, autoRefreshToken:false } });
+// Colonne lette dal pannello. Elenco ESPLICITO (niente select('*')) così l'aggiunta
+// di una colonna nuova senza permesso (es. schema_seen il 14/12) non blocca più tutto
+// il caricamento con "permission denied". schema_seen viene caricata a parte, best-effort.
+const _SITE_COLS = 'site_id,site_name,site_url,plugin_version,hotel_profile,schema_data,faq_data,geo_scores,gsc_signals,features_override,last_heartbeat,created_at,last_reason_gap_at,ai_bots,ai_report,tier,wp_version';
 
 let _site = null, _pluginBase = '', _pluginSecret = '', _appFeatures = {}, _siteAppPerms = {};
 // Segreto VERO del sito (plugin_secret) via RPC admin-only: autentica le chiamate al plugin
@@ -611,13 +615,20 @@ async function init() {
 
     const now = new Date();
     const [{ data:site }, { data:pseData }] = await Promise.all([
-        _SBq.from('isi_sites').select('*').eq('site_id', siteId).single(),
+        _SBq.from('isi_sites').select(_SITE_COLS).eq('site_id', siteId).single(),
         _SBq.from('isi_pse_queries').select('created_at,cost_usd,result').eq('site_id', siteId).order('created_at',{ascending:false}).limit(500),
     ]);
     if (!site) {
         document.getElementById('hotel-content').innerHTML = '<div class="empty-state"><div class="empty-title">Sito non trovato</div></div>';
         return;
     }
+
+    // schema_seen a parte, best-effort: se il permesso manca la lettura fallisce senza
+    // bloccare il pannello; appena il permesso c'è, la funzione riparte senza nuovi deploy.
+    try {
+        const { data: _ss } = await _SBq.from('isi_sites').select('schema_seen').eq('site_id', siteId).single();
+        if (_ss && _ss.schema_seen !== undefined) site.schema_seen = _ss.schema_seen;
+    } catch (_) {}
 
     _site = site;
     _appFeatures = user.user_metadata?.app_features || {};
@@ -5634,7 +5645,7 @@ function initAiLayerPanel(site) {
             const newHp = { ...(site.hotel_profile || {}), ai_layer_disabled: !aiLayerDisabled };
             await _SBq.from('isi_sites').update({ hotel_profile: newHp }).eq('site_id', site.site_id);
             _aiLayerInited = false;
-            const { data: fresh } = await _SBq.from('isi_sites').select('*').eq('site_id', site.site_id).single();
+            const { data: fresh } = await _SBq.from('isi_sites').select(_SITE_COLS).eq('site_id', site.site_id).single();
             if (fresh) { _site = fresh; initAiLayerPanel(fresh); }
         });
     }
