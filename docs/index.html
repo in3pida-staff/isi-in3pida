@@ -1781,6 +1781,7 @@
                         Object.entries(data.schema_data).forEach(([k, v]) => { if (v !== null && v !== undefined && v !== '') mergedSd[k] = v; });
                         // Anti-duplicazione: le liste (amenities) non devono accumulare doppioni a ogni ciclo
                         if (Array.isArray(mergedSd.amenities)) mergedSd.amenities = _uniqList(mergedSd.amenities);
+                        mergedSd.updated_at = new Date().toISOString(); // data dell'ultimo aggiornamento (eletta.js non usa dati più vecchi di 12 mesi)
                         patch.schema_data = mergedSd;
                     }
                     if (data.pse_signals && Array.isArray(data.pse_signals)) {
@@ -2793,6 +2794,7 @@
         const _sdMap = { name: profile.nome_hotel, type: profile.tipo_struttura, description: profile.descrizione, telephone: profile.telefono, email: profile.email, street: profile.via, city: profile.citta, region: profile.regione, postal_code: profile.cap, country: profile.paese, official_rating: profile.stelle, latitude: profile.latitudine, longitude: profile.longitudine, checkin_time: profile.checkin_dalle, checkout_time: profile.checkout_dalle, url: profile.sito_web };
         const _sdFilled = {}; Object.keys(_sdMap).forEach(k => { const v = _sdMap[k]; if (v !== undefined && v !== null && String(v).trim() !== '') _sdFilled[k] = v; });
         const _newSchema = { ...(freshSite?.schema_data || {}), ..._sdFilled };
+        _newSchema.updated_at = new Date().toISOString(); // data dell'ultimo aggiornamento (eletta.js non usa dati più vecchi di 12 mesi)
         if (Array.isArray(_newSchema.amenities)) _newSchema.amenities = _uniqList(_newSchema.amenities);
         const { error } = await _SBq.from('isi_sites').update({ hotel_profile: { ...freshHp, ...profile }, schema_data: _newSchema }).eq('site_id', siteId);
         btn.disabled = false; btn.textContent = 'Salva profilo';

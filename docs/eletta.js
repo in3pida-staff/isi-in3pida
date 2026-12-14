@@ -158,14 +158,94 @@
 
   var HOTEL_SCHEMA_TYPES = ['Hotel', 'LodgingBusiness', 'Resort', 'BedAndBreakfast', 'Motel', 'Hostel'];
 
+  // Raccoglie i nodi Hotel (o simili) che il SITO ha già nella pagina, ignorando i blocchi messi da Eletta.
+  function collectSiteHotelNodes() {
+    var out = [];
+    function walk(n) {
+      if (!n) return;
+      if (Array.isArray(n)) { for (var i = 0; i < n.length; i++) walk(n[i]); return; }
+      if (typeof n !== 'object') return;
+      var t = n['@type'];
+      var arr = Array.isArray(t) ? t : (t ? [t] : []);
+      for (var j = 0; j < arr.length; j++) { if (HOTEL_SCHEMA_TYPES.indexOf(String(arr[j])) >= 0) { out.push(n); break; } }
+      for (var k in n) { if (Object.prototype.hasOwnProperty.call(n, k) && k !== '@type') walk(n[k]); }
+    }
+    try {
+      var nodes = document.querySelectorAll('script[type="application/ld+json"]:not([data-eletta])');
+      for (var i = 0; i < nodes.length; i++) {
+        try { walk(JSON.parse(nodes[i].textContent)); } catch (_) {}
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  function normHost(h) { return String(h || '').toLowerCase().replace(/^www\./, ''); }
+
+  // Integrazione dello schema del sito: Eletta aggiunge SOLO i campi che mancano, agganciandosi all'@id del sito.
+  // Regole di sicurezza (una per ogni rischio):
+  //  1) mai un campo che il sito ha già → nessun conflitto di valori;
+  //  2) solo se il sito ha UN solo nodo Hotel con un @id del suo stesso dominio, copiato identico → niente doppioni;
+  //  4) la verifica si rifà a ogni caricamento: se il sito aggiunge un campo, Eletta smette da sola di metterlo;
+  //     il blocco è marcato data-eletta + data-eletta-fields, così chiunque vede cosa ha aggiunto Eletta;
+  //  5) solo dati validi (email, url, orari) e aggiornati da meno di 12 mesi;
+  //  6) solo sui siti dove è stato acceso a mano (schema_data.schema_merge === true).
+  function mergeIntoSiteSchema(site, sd) {
+    if (sd.schema_merge !== true) return;
+    var updated = Date.parse(sd.updated_at || '');
+    if (!updated || Date.now() - updated > 365 * 864e5) return;
+    var hotels = collectSiteHotelNodes();
+    if (hotels.length !== 1) return;
+    var node = hotels[0];
+    var id = node['@id'];
+    if (typeof id !== 'string' || !id.trim()) return;
+    try { if (normHost(new URL(id, location.href).hostname) !== normHost(location.hostname)) return; } catch (_) { return; }
+
+    function missing(key) {
+      if (!Object.prototype.hasOwnProperty.call(node, key)) return true;
+      var v = node[key];
+      return v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
+    }
+    var add = {};
+    var desc = typeof sd.description === 'string' ? sd.description.trim() : '';
+    if (desc.length >= 50 && desc.length <= 5000 && missing('description')) add.description = desc;
+    var email = typeof sd.email === 'string' ? sd.email.trim() : '';
+    if (/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email) && missing('email')) add.email = email;
+    if (sd.url && missing('url')) {
+      try { var u = new URL(sd.url); if (/^https?:$/.test(u.protocol) && normHost(u.hostname) === normHost(location.hostname)) add.url = u.href; } catch (_) {}
+    }
+    var timeRe = /^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
+    if (timeRe.test(String(sd.checkin_time || '').trim()) && missing('checkinTime')) add.checkinTime = String(sd.checkin_time).trim();
+    if (timeRe.test(String(sd.checkout_time || '').trim()) && missing('checkoutTime')) add.checkoutTime = String(sd.checkout_time).trim();
+    if (typeof sd.pets_allowed === 'boolean' && missing('petsAllowed')) add.petsAllowed = sd.pets_allowed;
+
+    var fields = Object.keys(add);
+    if (!fields.length) return;
+    var block = { '@context': 'https://schema.org', '@id': id, '@type': node['@type'] };
+    fields.forEach(function (k) { block[k] = add[k]; });
+    var el = document.createElement('script');
+    el.type = 'application/ld+json';
+    el.setAttribute('data-eletta', 'schema-merge');
+    el.setAttribute('data-eletta-fields', fields.join(','));
+    el.textContent = JSON.stringify(block);
+    document.head.appendChild(el);
+  }
+
+  // Aspetta che la pagina sia caricata del tutto: così vede anche lo schema che il sito aggiunge via JavaScript.
   function injectSchema(site) {
+    function run() { try { injectSchemaNow(site); } catch (_) {} }
+    if (document.readyState === 'complete') run();
+    else window.addEventListener('load', run, { once: true });
+  }
+
+  function injectSchemaNow(site) {
     const sd = site.schema_data || {};
+    // Se il sito ha GIÀ una carta d'identità Hotel, non ne aggiungiamo una seconda (niente doppioni):
+    // al massimo la completiamo con i campi mancanti, alle condizioni di mergeIntoSiteSchema.
+    if (pageHasSchemaType(HOTEL_SCHEMA_TYPES)) { mergeIntoSiteSchema(site, sd); return; }
     // Inietta lo Schema.org SOLO se la configurazione è completa (nome + descrizione + indirizzo + città + telefono).
     // Evita snippet incompleti che generano avvisi in Google Search Console / lamentele delle agenzie SEO.
     var schemaComplete = !!(sd.name && sd.description && sd.street && sd.city && sd.telephone);
     if (!schemaComplete) return;
-    // Se il sito ha GIÀ una carta d'identità Hotel, non ne aggiungiamo una seconda (niente doppioni).
-    if (pageHasSchemaType(HOTEL_SCHEMA_TYPES)) return;
     const name = sd.name || site.site_name || document.title;
     const url = sd.url || site.site_url || location.origin;
     const schema = {
@@ -192,6 +272,7 @@
     if (sd.pets_allowed !== undefined && sd.pets_allowed !== '') schema.petsAllowed = sd.pets_allowed;
     const el = document.createElement('script');
     el.type = 'application/ld+json';
+    el.setAttribute('data-eletta', 'schema');
     el.textContent = JSON.stringify(schema);
     document.head.appendChild(el);
   }
