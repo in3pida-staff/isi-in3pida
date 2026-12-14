@@ -642,6 +642,9 @@
     const ISI_GSC_CLIENT_ID_DEFAULT = '235185392962-n813ppgd5rsn81gfk6lcft7qg74nn2qb.apps.googleusercontent.com';
     const _SB  = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
     const _SBq = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+    // Elenco colonne esplicito (niente select('*')): così una colonna nuova senza permesso
+    // (es. schema_seen il 14/12) non svuota più la lista hotel con "permission denied".
+    const _SITE_COLS = 'site_id,site_name,site_url,plugin_version,hotel_profile,schema_data,faq_data,geo_scores,gsc_signals,features_override,last_heartbeat,created_at,last_reason_gap_at,ai_bots,ai_report,tier,wp_version';
 
     // Rimuove i doppioni da una lista (case-insensitive, trim) preservando l'ordine.
     const _uniqList = a => { const s=new Set(), o=[]; (Array.isArray(a)?a:[]).forEach(x=>{ const t=String(x==null?'':x).trim(), k=t.toLowerCase(); if(t && !s.has(k)){ s.add(k); o.push(t); } }); return o; };
@@ -834,7 +837,7 @@
         const [sitesRes, latestVerRes, tuttiSiti, costRes, benchRes] = await Promise.all([
             _SBq.from('isi_sites').select('site_id', {count:'exact'}),
             _SBq.from('isi_plugin_versions').select('version,released_at,download_url').order('released_at',{ascending:false}).limit(1).single(),
-            _SBq.from('isi_sites').select('*').order('last_heartbeat',{ascending:false}),
+            _SBq.from('isi_sites').select(_SITE_COLS).order('last_heartbeat',{ascending:false}),
             _SBq.from('isi_pse_queries').select('cost_usd'),
             _SBq.from('isi_benchmark_runs').select('site_id', {count:'exact'}),
         ]);
@@ -865,7 +868,7 @@
     async function loadSitiTab() {
         document.getElementById('siti-container').innerHTML = '<div class="loading"><div class="spinner"></div> Caricamento...</div>';
         const [{ data, error }, { data: costRows }] = await Promise.all([
-            _SBq.from('isi_sites').select('*').order('last_heartbeat',{ascending:false}),
+            _SBq.from('isi_sites').select(_SITE_COLS).order('last_heartbeat',{ascending:false}),
             _SBq.from('isi_pse_queries').select('site_id,cost_usd'),
         ]);
         if (error||!data) { document.getElementById('siti-container').innerHTML = '<div class="empty-state"><div class="empty-title">Errore caricamento dati</div></div>'; return; }
@@ -1056,7 +1059,7 @@
         el.innerHTML = '<div class="loading"><div class="spinner"></div> Caricamento...</div>';
         const now = new Date();
         const [{ data:site }, { data:pseData }] = await Promise.all([
-            _SBq.from('isi_sites').select('*').eq('site_id',siteId).single(),
+            _SBq.from('isi_sites').select(_SITE_COLS).eq('site_id',siteId).single(),
             _SBq.from('isi_pse_queries').select('created_at,cost_usd,result,query').eq('site_id',siteId).order('created_at',{ascending:false}).limit(500),
         ]);
         if (site?.site_name) document.getElementById('hero-title').textContent = site.site_name;
@@ -1851,7 +1854,7 @@
                 btnAggMappa.textContent = '↺ Aggiornamento…';
                 btnAggMappa.disabled = true;
                 try {
-                    const { data: freshSite } = await _SBq.from('isi_sites').select('*').eq('site_id', siteId).single();
+                    const { data: freshSite } = await _SBq.from('isi_sites').select(_SITE_COLS).eq('site_id', siteId).single();
                     if (freshSite) {
                         Object.assign(site, freshSite);
                         const { data: freshPse } = await _SBq.from('isi_pse_queries').select('*').eq('site_id', siteId).order('created_at', { ascending: false }).limit(200);
@@ -5059,7 +5062,7 @@
                 const newHp = { ...(site.hotel_profile || {}), ai_layer_disabled: !aiLayerDisabled };
                 await _SBq.from('isi_sites').update({ hotel_profile: newHp }).eq('site_id', site.site_id);
                 _aiLayerInited = false;
-                const { data: fresh } = await _SBq.from('isi_sites').select('*').eq('site_id', site.site_id).single();
+                const { data: fresh } = await _SBq.from('isi_sites').select(_SITE_COLS).eq('site_id', site.site_id).single();
                 if (fresh) initAiLayerPanel(fresh);
             });
         }
