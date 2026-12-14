@@ -3801,6 +3801,7 @@ async function _initHotelMappaInner(site, cont, contQuery) {
             </div>
             <span style="font-size:11px;color:rgba(13,95,117,0.5)">${coveredQ}/${totalQ} query coperte</span>
             ${dismissedQ ? `<span style="font-size:11px;color:#9ca3af">${dismissedQ} ignorate</span>` : ''}
+            ${(totalQ - coveredQ) > 0 ? `<button onclick="dismissAllUncovered(this,'${esc(site.site_id)}')" style="padding:5px 14px;font-size:11px;font-weight:700;background:white;color:#0D5F75;border:1px solid #0D5F75;border-radius:24px;cursor:pointer;white-space:nowrap;font-family:'Source Code Pro',monospace">✕ Segna le ${totalQ - coveredQ} scoperte come non rilevanti</button>` : ''}
         </div>`;
 
     if (contQuery) {
@@ -3835,6 +3836,37 @@ window.generaRispostaQuery = async function(btn, cat, query, siteId) {
         apriModaleFaqHotel(query);
     }
     btn.disabled = false; btn.textContent = origText;
+};
+
+window.dismissAllUncovered = async function(btn, siteId) {
+    const orig = btn.textContent; btn.disabled = true; btn.textContent = '...';
+    try {
+        const site = _mappaCurrentSite || _site;
+        const { data: fresh } = await _SBq.from('isi_sites').select('faq_data').eq('site_id', siteId).single();
+        const faq = fresh?.faq_data || site?.faq_data || {};
+        const qm = { ...(faq.query_map || {}) };
+        const hotelQueries = generateQueriesForHotel(site) || {};
+        const isWorked = _buildWorkedMatcher(faq);
+        const hotelFeatures = buildHotelFeatures(site);
+        Object.keys(hotelQueries).forEach(cat => {
+            const qs = hotelQueries[cat] || [];
+            if (getPriorityForCategory(cat, hotelFeatures, hotelQueries, qm) === 'non_rilevante') return;
+            const entry = { ...(qm[cat] || {}) };
+            const storedCov = Array.isArray(entry.covered_queries) ? entry.covered_queries : (entry.covered ? qs : []);
+            const dismissed = Array.isArray(entry.dismissed_queries) ? [...entry.dismissed_queries] : [];
+            qs.forEach(q => { if (!isWorked(q) && !storedCov.includes(q) && !dismissed.includes(q)) dismissed.push(q); });
+            entry.dismissed_queries = dismissed;
+            qm[cat] = entry;
+        });
+        const newFaq = { ...faq, query_map: qm };
+        await _SBq.from('isi_sites').update({ faq_data: newFaq }).eq('site_id', siteId);
+        if (_mappaCurrentSite) _mappaCurrentSite.faq_data = newFaq;
+        if (_site) _site.faq_data = newFaq;
+        const _qv = document.getElementById('hkpi-qmap-val');
+        if (_qv && _site) { const _p = computeQueryCoveragePct(_site); if (_p !== null) { _qv.textContent = _p + '%'; _qv.style.color = '#0D5F75'; } }
+        _mappaInited = false;
+        if (_mappaCurrentSite) await initHotelMappa(_mappaCurrentSite);
+    } catch(e) { btn.disabled = false; btn.textContent = orig; }
 };
 
 window.dismissHotelQuery = async function(btn, cat, query, siteId) {
