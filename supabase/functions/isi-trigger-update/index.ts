@@ -77,7 +77,7 @@ Deno.serve(async (req) => {
   }
 
   // Fetch target sites
-  let sitesQuery = admin.from('isi_sites').select('site_id, site_url, site_name, plugin_version');
+  let sitesQuery = admin.from('isi_sites').select('site_id, site_url, site_name, plugin_version, plugin_secret');
   if (!all && site_id) sitesQuery = sitesQuery.eq('site_id', site_id);
   const { data: sites, error: sitesErr } = await sitesQuery;
 
@@ -93,7 +93,11 @@ Deno.serve(async (req) => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          secret:       site.site_id,
+          // Segreto VERO del sito: i plugin recenti accettano solo questo (campo 'auth'/'secret').
+          // Fallback a site_id per i plugin vecchi che ancora autorizzano via site_id.
+          auth:         site.plugin_secret || site.site_id,
+          secret:       site.plugin_secret || site.site_id,
+          site_id:      site.site_id,
           download_url: verData.download_url,
           version:      verData.version,
         }),
